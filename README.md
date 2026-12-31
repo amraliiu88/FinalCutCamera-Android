@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="camera-hero.svg" alt="Independent Android professional camera project — illustrated interface concept" width="100%" />
+<img src="https://raw.githubusercontent.com/amraliiu88/FinalCutCamera-Android/1434efb9ca1240ba433fb4c66b1191d62e5e7cea/camera-hero.svg" alt="Independent Android professional camera project — illustrated interface concept" width="100%" />
 
 **Professional video recording for Android — free APK.**  
 ساختهٔ امیرعلی جبلی | دوربین حرفه‌ای اندروید
 
 ### Download | دانلود
 
-<a href="https://github.com/amraliiu88/FinalCutCamera-Android/releases/download/v1.0.2/FinalCutCamera-v1.0.2-universal-release.apk"><img src="download-android.svg" alt="Download owner-approved Android v1.0.2 universal signed APK" width="370" /></a>
+<a href="https://github.com/amraliiu88/FinalCutCamera-Android/releases/download/v1.0.2/FinalCutCamera-v1.0.2-universal-release.apk"><img src="https://raw.githubusercontent.com/amraliiu88/FinalCutCamera-Android/6874a81e7d233fe30988aaa2341cdd000dce61ec/download-android.svg" alt="Download owner-approved Android v1.0.2 universal signed APK" width="370" /></a>
 
 **v1.0.2 — نسخهٔ تأییدشده روی گوشی امیر**
 
