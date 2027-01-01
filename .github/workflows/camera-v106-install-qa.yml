@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   signed-apk-smoke:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
       - name: Fetch exact published binaries and verify hashes
@@ -16,28 +16,17 @@ jobs:
           curl --fail --location --retry 2 -o old.apk https://github.com/amraliiu88/FinalCutCamera-Android/releases/download/v1.0.5/FinalCutCamera-v1.0.5-universal-release.apk
           curl --fail --location --retry 2 -o new.apk https://github.com/amraliiu88/FinalCutCamera-Android/releases/download/v1.0.6-ui-test/FinalCutCamera-v1.0.6-universal-release.apk
           printf '%s  %s\n' f50ec23de87ddbbc417f6184ef22071c310838eb23e672dd0aab60a9a29baac4 old.apk b6c17e457cf7cf1efe6f8d34174e43eb0d50fb39597fd35fe107cadf3958b0cd new.apk | sha256sum --check
-      - name: Prepare official Android SDK emulator (hardware acceleration)
+      - name: Enable KVM access on GitHub runner
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          fi
+      - name: Write independent smoke test script
         shell: bash
         run: |
-          set -euxo pipefail
-          test -c /dev/kvm
-          sudo chmod 666 /dev/kvm
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          export ANDROID_HOME="$SDK_ROOT"
-          export ANDROID_SDK_ROOT="$SDK_ROOT"
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -1)
-          test -x "$SDKMANAGER"
-          export PATH="$(dirname "$SDKMANAGER"):$SDK_ROOT/platform-tools:$SDK_ROOT/emulator:$PATH"
-          printf '%s\n' "$(dirname "$SDKMANAGER")" "$SDK_ROOT/platform-tools" "$SDK_ROOT/emulator" >> "$GITHUB_PATH"
-          sdkmanager --install 'platform-tools' 'emulator' 'system-images;android-35;default;x86_64'
-          echo no | avdmanager create avd --force --name camera-qa --package 'system-images;android-35;default;x86_64'
-          nohup emulator -avd camera-qa -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back emulated -camera-front emulated > emulator.log 2>&1 &
-          timeout 240 adb wait-for-device
-          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
-          adb shell input keyevent 82
-      - name: Fresh install, in-place upgrade, launch and rotation
-        shell: bash
-        run: |
+          cat > /tmp/camera-qa.sh <<'QAEOF'
+          cd "$GITHUB_WORKSPACE"
           set -euxo pipefail
           PKG=com.amir.procamera
           launch() {
@@ -93,8 +82,16 @@ jobs:
           adb logcat -d -b crash > crash.log
           if grep -F "Process: $PKG" crash.log; then cat crash.log; exit 1; fi
           echo NO_APP_CRASH_RECORDED
-      - name: Emulator diagnostics if unsuccessful
+          QAEOF
+      - name: Android 35 clean install and in-place upgrade test
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash /tmp/camera-qa.sh
+      - name: Diagnostics if unsuccessful
         if: failure()
-        run: |
-          tail -100 emulator.log || true
-          adb logcat -d -b crash || true
+        run: adb logcat -d -b crash || true
