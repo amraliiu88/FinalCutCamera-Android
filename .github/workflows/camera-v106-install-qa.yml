@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   signed-apk-smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
       - name: Fetch exact published binaries and verify hashes
@@ -22,6 +22,13 @@ jobs:
           set -euxo pipefail
           test -c /dev/kvm
           sudo chmod 666 /dev/kvm
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -1)
+          test -x "$SDKMANAGER"
+          export PATH="$(dirname "$SDKMANAGER"):$SDK_ROOT/platform-tools:$SDK_ROOT/emulator:$PATH"
+          printf '%s\n' "$(dirname "$SDKMANAGER")" "$SDK_ROOT/platform-tools" "$SDK_ROOT/emulator" >> "$GITHUB_PATH"
           sdkmanager --install 'platform-tools' 'emulator' 'system-images;android-35;default;x86_64'
           echo no | avdmanager create avd --force --name camera-qa --package 'system-images;android-35;default;x86_64'
           nohup emulator -avd camera-qa -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back emulated -camera-front emulated > emulator.log 2>&1 &
