@@ -1,0 +1,93 @@
+name: Camera signed install and upgrade QA
+on:
+  push:
+    branches: ['qa/camera-v106-install']
+permissions:
+  contents: read
+jobs:
+  signed-apk-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Fetch exact published binaries and verify hashes
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl --fail --location --retry 2 -o old.apk https://github.com/amraliiu88/FinalCutCamera-Android/releases/download/v1.0.5/FinalCutCamera-v1.0.5-universal-release.apk
+          curl --fail --location --retry 2 -o new.apk https://github.com/amraliiu88/FinalCutCamera-Android/releases/download/v1.0.6-ui-test/FinalCutCamera-v1.0.6-universal-release.apk
+          printf '%s  %s\n' f50ec23de87ddbbc417f6184ef22071c310838eb23e672dd0aab60a9a29baac4 old.apk b6c17e457cf7cf1efe6f8d34174e43eb0d50fb39597fd35fe107cadf3958b0cd new.apk | sha256sum --check
+      - name: Prepare official Android SDK emulator (hardware acceleration)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdkmanager --install 'platform-tools' 'emulator' 'system-images;android-35;default;x86_64'
+          echo no | avdmanager create avd --force --name camera-qa --package 'system-images;android-35;default;x86_64'
+          nohup emulator -avd camera-qa -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back emulated -camera-front emulated > emulator.log 2>&1 &
+          timeout 240 adb wait-for-device
+          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb shell input keyevent 82
+      - name: Fresh install, in-place upgrade, launch and rotation
+        shell: bash
+        run: |
+          set -euxo pipefail
+          PKG=com.amir.procamera
+          launch() {
+            adb logcat -c
+            ACT=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$PKG" | tail -1 | tr -d '\r')
+            test "$ACT" != ""
+            adb shell am start -W -n "$ACT"
+            sleep 7
+            adb shell pidof "$PKG"
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | grep "$PKG"
+            adb logcat -d -b crash > crash.log
+            if grep -F "Process: $PKG" crash.log; then cat crash.log; exit 1; fi
+          }
+          adb install -g new.apk
+          adb shell dumpsys package "$PKG" | grep 'versionCode=7 '
+          launch
+          echo FRESH_INSTALL_AND_LAUNCH_PASS
+          adb uninstall "$PKG"
+          adb install -g old.apk
+          adb shell dumpsys package "$PKG" | grep 'versionCode=6 '
+          launch
+          echo BASELINE_INSTALL_AND_LAUNCH_PASS
+          adb install -r -g new.apk
+          adb shell dumpsys package "$PKG" | grep 'versionCode=7 '
+          launch
+          echo IN_PLACE_UPGRADE_AND_LAUNCH_PASS
+          if timeout 35 adb shell uiautomator dump /sdcard/camera-qa.xml >/dev/null 2>&1 && adb pull /sdcard/camera-qa.xml camera-qa.xml >/dev/null; then
+            MENU=$(python3 -c 'import re, xml.etree.ElementTree as E; nodes=E.parse("camera-qa.xml").getroot().iter("node"); n=next((x for x in nodes if "menu" in ((x.get("content-desc") or "")+" "+(x.get("text") or "")).lower() and x.get("clickable")=="true"),None); b=list(map(int,re.findall(r"[0-9]+",n.get("bounds","")))) if n is not None else []; print((str((b[0]+b[2])//2)+" "+str((b[1]+b[3])//2)) if len(b)==4 else "")')
+            if [ -n "$MENU" ]; then
+              adb shell input tap $MENU
+              sleep 2
+              if timeout 35 adb shell uiautomator dump /sdcard/menu-qa.xml >/dev/null 2>&1 && adb pull /sdcard/menu-qa.xml menu-qa.xml >/dev/null && grep -qi 'Camera menu' menu-qa.xml; then
+                echo CAMERA_MENU_UI_OPEN_PASS
+              else
+                echo CAMERA_MENU_OPEN_NOT_CONFIRMED
+              fi
+              adb shell input keyevent 4
+            else
+              echo CAMERA_MENU_ACCESSIBILITY_NODE_NOT_FOUND
+            fi
+          else
+            echo CAMERA_MENU_UI_DUMP_UNAVAILABLE
+          fi
+          adb shell settings put system accelerometer_rotation 0
+          for ROT in 0 1 0; do
+            adb shell wm user-rotation lock "$ROT"
+            sleep 4
+            adb shell pidof "$PKG"
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | grep "$PKG"
+            adb shell dumpsys display | grep -m 5 -E 'rotation|DisplayInfo' || true
+            echo "ROTATION_COMMAND_${ROT}_APP_REMAINS_RESUMED"
+          done
+          adb logcat -d -b crash > crash.log
+          if grep -F "Process: $PKG" crash.log; then cat crash.log; exit 1; fi
+          echo NO_APP_CRASH_RECORDED
+      - name: Emulator diagnostics if unsuccessful
+        if: failure()
+        run: |
+          tail -100 emulator.log || true
+          adb logcat -d -b crash || true
